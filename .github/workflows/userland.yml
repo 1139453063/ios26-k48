@@ -1,0 +1,254 @@
+name: userland
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master, upgrade_ios_version_target, 'ci/*']
+    paths:
+      - "phone/**"
+      - "tools/build-turnip-ios.sh"
+      - "tools/build-m2v-bridge.sh"
+      - ".github/workflows/userland.yml"
+
+concurrency:
+  group: userland-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Cache Mesa Turnip (libvulkan_freedreno.dylib)
+        id: cache-turnip
+        uses: actions/cache@v4
+        with:
+          path: work/turnip/build-ios/src/freedreno/vulkan/libvulkan_freedreno.dylib
+          key: turnip-ios-85fda3b3-cd1b9757-${{ runner.os }}-${{ hashFiles('phone/turnip/**', 'tools/build-turnip-ios.sh', 'work/userland/bin/ios-cc') }}
+
+      - name: Cache metal2vulkan bridge archive (libnative_metal_bridge.a)
+        id: cache-m2v-lib
+        uses: actions/cache@v4
+        with:
+          path: work/m2v-bridge/ios/libnative_metal_bridge.a
+          key: m2v-lib-720ef1ce-${{ runner.os }}-${{ hashFiles('phone/metal2/bridge/**', 'tools/build-m2v-bridge.sh') }}
+
+      - name: Cache metal2vulkan Cargo dependencies
+        if: steps.cache-m2v-lib.outputs.cache-hit != 'true'
+        id: cache-m2v-cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            work/m2v-bridge/target
+          key: m2v-cargo-720ef1ce-${{ runner.os }}-${{ hashFiles('phone/metal2/bridge/**', 'tools/build-m2v-bridge.sh') }}
+          restore-keys: |
+            m2v-cargo-720ef1ce-${{ runner.os }}-${{ hashFiles('phone/metal2/bridge/patches/**', 'tools/build-m2v-bridge.sh') }}
+            m2v-cargo-720ef1ce-${{ runner.os }}-
+
+      - name: Cache SSH shell tools (dash, dropbearmulti, toybox)
+        id: cache-shell
+        uses: actions/cache@v4
+        with:
+          path: work/userland/stage
+          key: shell-ios-v1-${{ runner.os }}-${{ hashFiles('work/userland/bin/ios-cc') }}
+
+      - name: Setup Xcode and Homebrew tools
+        run: |
+          DEV_DIR=$(xcode-select -p 2>/dev/null || true)
+          if [ -z "$DEV_DIR" ] || [ ! -d "$DEV_DIR" ]; then
+            XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1 || true)
+            [ -n "$XC" ] || XC=/Applications/Xcode.app
+            sudo xcode-select -s "$XC"
+            DEV_DIR="$XC/Contents/Developer"
+          fi
+          echo "DEVELOPER_DIR=$DEV_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          PKGS=""
+          if [ "${{ steps.cache-turnip.outputs.cache-hit }}" != "true" ] || [ "${{ steps.cache-m2v-lib.outputs.cache-hit }}" != "true" ]; then
+            PKGS="$PKGS llvm"
+          fi
+          if [ "${{ steps.cache-turnip.outputs.cache-hit }}" != "true" ]; then
+            PKGS="$PKGS bison flex ninja pkg-config glslang spirv-tools"
+          fi
+          if [ "${{ steps.cache-shell.outputs.cache-hit }}" != "true" ]; then
+            PKGS="$PKGS gnu-sed autoconf automake"
+          fi
+          if [ -n "$PKGS" ]; then
+            brew install $PKGS
+          fi
+          if [ -d "$(brew --prefix llvm 2>/dev/null)/bin" ] && [ ! -x /opt/homebrew/opt/llvm/bin/llvm-as ]; then
+            sudo mkdir -p /opt/homebrew/opt/llvm/bin
+            sudo ln -sf "$(brew --prefix llvm)/bin/llvm-as" /opt/homebrew/opt/llvm/bin/llvm-as
+          fi
+          chmod +x work/userland/bin/ios-cc tools/*.sh phone/*/*.sh
+
+      - name: Reconstruct shared sweet_a6xx.{c,h} from patches
+        run: |
+          git init -q work/dxb/xnu
+          for p in xnu/patches/0095-*.patch xnu/patches/0105-*.patch xnu/patches/0106-*.patch \
+                   xnu/patches/0107-*.patch xnu/patches/0108-*.patch xnu/patches/0109-*.patch \
+                   xnu/patches/0111-*.patch xnu/patches/0112-*.patch xnu/patches/0115-*.patch \
+                   xnu/patches/0118-*.patch xnu/patches/0125-*.patch xnu/patches/0127-*.patch \
+                   xnu/patches/0128-*.patch; do
+            git -C work/dxb/xnu apply --include='bsd/dev/sweet_a6xx*' "$PWD/$p"
+          done
+          ls -la work/dxb/xnu/bsd/dev/
+
+      - name: Build wland, cellular, adsp, gpu/pmem, media/audio, store, auth, and phone/tools
+        run: |
+          sh phone/wifi/build.sh
+          sh phone/cellular/build.sh
+          sh phone/adsp/build.sh
+          sh phone/gpu/build.sh
+          sh phone/media/build.sh
+          sh phone/audio/build.sh
+          sh phone/store/build.sh
+          sh phone/auth/build.sh
+          bash phone/tools/build.sh
+
+      - name: Build Mesa Turnip (libvulkan_freedreno.dylib) for iOS 16 arm64
+        if: steps.cache-turnip.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 https://github.com/UniXNU/UniXNU.git reference-repos/UniXNU
+          mkdir -p work/turnip
+          git init -q work/turnip/mesa
+          git -C work/turnip/mesa fetch --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git 85fda3b36405bcaea8bffc64aa4f2651dc90770d || \
+            git -C work/turnip/mesa fetch --depth 1 https://chromium.googlesource.com/external/gitlab.freedesktop.org/mesa/mesa 85fda3b36405bcaea8bffc64aa4f2651dc90770d
+          git -C work/turnip/mesa checkout -q FETCH_HEAD
+          python3 - <<'PY'
+          import json, os, subprocess
+          cfg = json.load(open("reference-repos/UniXNU/scripts/data/adreno-compiler-inputs.json"))
+          for rel in cfg["patches"]:
+              p = os.path.abspath("reference-repos/UniXNU/" + rel)
+              r = subprocess.run(["git", "-C", "work/turnip/mesa", "apply", "--check", p], capture_output=True, text=True)
+              if r.returncode == 0:
+                  subprocess.run(["git", "-C", "work/turnip/mesa", "apply", p], check=True)
+                  print("Applied:", rel)
+              else:
+                  print("Skipped (not needed for runtime dylib):", rel, r.stderr.strip())
+          assert os.path.exists("work/turnip/mesa/src/freedreno/vulkan/tu_knl_darwin.cc"), "tu_knl_darwin.cc missing!"
+          PY
+          for p in phone/turnip/patches/*.patch; do
+            git -C work/turnip/mesa apply "$PWD/$p"
+          done
+          python3 -m venv work/turnip/venv
+          work/turnip/venv/bin/pip install -q meson mako pyyaml packaging
+          sh tools/build-turnip-ios.sh ios
+
+      - name: Build metal2vulkan bridge (libnative_metal_bridge.a)
+        if: steps.cache-m2v-lib.outputs.cache-hit != 'true'
+        run: |
+          rustup toolchain install 1.98.0 --profile minimal --target aarch64-apple-ios
+          git init -q work/metal2vulkan
+          git -C work/metal2vulkan fetch --depth 1 https://github.com/steelbrain/metal2vulkan.git 720ef1ce9ae2a2068999a8675717418b9416283e
+          git -C work/metal2vulkan checkout -q FETCH_HEAD
+          for p in phone/metal2/bridge/patches/*.patch; do
+            git -C work/metal2vulkan apply "$PWD/$p"
+          done
+          find work/metal2vulkan -not -path '*/.git/*' -exec touch -t 202501010000 {} +
+          sh tools/build-m2v-bridge.sh ios
+
+      - name: Build HotMetal2.bundle
+        run: |
+          sh phone/metal2/build.sh
+
+      - name: Build dash + dropbearmulti + toybox for iOS 16 arm64 SSH shell
+        if: steps.cache-shell.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          mkdir -p work/userland/stage work/userland/src
+          CC_IOS="$PWD/work/userland/bin/ios-cc"
+          # 1. dash (/bin/sh)
+          (
+            set -e
+            git clone --depth 1 --branch v0.5.12 https://git.kernel.org/pub/scm/utils/dash/dash.git work/userland/src/dash-0.5.12
+            cd work/userland/src/dash-0.5.12
+            ./autogen.sh
+            CC="$CC_IOS" CC_FOR_BUILD=/usr/bin/clang ac_cv_func_strchrnul=no ac_cv_func_stat64=no ac_cv_func_open64=no \
+              ./configure --host=aarch64-apple-darwin
+            make -j4
+            strip -x src/dash
+            codesign -f -s - src/dash
+            nm -m src/dash | grep "weak external" || true
+            cp src/dash ../../stage/dash
+          ) || echo "WARN: dash build failed"
+          # 2. dropbearmulti (root pubkey SSH server)
+          (
+            set -e
+            curl -sfL https://github.com/mkj/dropbear/archive/refs/tags/DROPBEAR_2024.86.tar.gz | tar xzf - -C work/userland/src
+            cd work/userland/src/dropbear-DROPBEAR_2024.86
+            cat > localoptions.h <<'EOF'
+          #define DROPBEAR_SVR_PASSWORD_AUTH 0
+          #define DROPBEAR_SVR_PAM_AUTH 0
+          #define DROPBEAR_SVR_PUBKEY_AUTH 1
+          #define DROPBEAR_SVR_MULTIUSER 0
+          #define DROPBEAR_PATH_SSH_PROGRAM "/var/local/bin/dbclient"
+          #define DEFAULT_PATH "/var/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          EOF
+            python3 - <<'PY'
+          cs = open("src/common-session.c").read()
+          cs = cs.replace("#if !DROPBEAR_SVR_MULTIUSER", "#if 0 /* IOSONPIXEL_SINGLE_ROOT */")
+          open("src/common-session.c", "w").write(cs)
+          sa = open("src/svr-auth.c").read()
+          sa = sa.replace("setusershell();", "goto goodshell; setusershell();")
+          open("src/svr-auth.c", "w").write(sa)
+          PY
+            autoconf && autoheader
+            CC="$CC_IOS" ac_cv_func_strchrnul=no ac_cv_func_getpass=yes ac_cv_func_utmpname=no ac_cv_func_utmpxname=no \
+              ./configure --host=aarch64-apple-darwin --disable-zlib --disable-syslog --disable-utmp --disable-utmpx --disable-wtmp --disable-wtmpx --disable-pututline --disable-pututxline --disable-lastlog
+            make -j4 PROGRAMS="dropbear dbclient dropbearkey scp" MULTI=1
+            strip -x dropbearmulti
+            codesign -f -s - dropbearmulti
+            nm -m dropbearmulti | grep "weak external" || true
+            cp dropbearmulti ../../stage/dropbearmulti
+          ) || echo "WARN: dropbear build failed"
+          # 3. toybox (macos_defconfig, iOS SDK lacks sys/disk.h)
+          (
+            set -e
+            curl -sfL https://github.com/landley/toybox/archive/refs/tags/0.8.11.tar.gz | tar xzf - -C work/userland/src
+            cd work/userland/src/toybox-0.8.11
+            python3 - <<'PY'
+          s = open("lib/portability.c").read()
+          s = s.replace("#if defined(__APPLE__)\n#include <sys/disk.h>", "#if 0 && defined(__APPLE__)\n#include <sys/disk.h>")
+          open("lib/portability.c", "w").write(s)
+          PY
+            export PATH="/opt/homebrew/opt/gnu-sed/libexec/gnubin:$PATH"
+            HOSTCC=/usr/bin/clang CC="$CC_IOS" make macos_defconfig
+            HOSTCC=/usr/bin/clang CC="$CC_IOS" NOSTRIP=1 make -j4 toybox
+            strip -x toybox
+            codesign -f -s - toybox
+            nm -m toybox | grep "weak external" || true
+            cp toybox ../../stage/toybox
+          ) || echo "WARN: toybox build failed"
+          ls -la work/userland/stage
+
+      - name: Package userland bundle
+        run: |
+          mkdir -p dist-userland/bin dist-userland/Extensions dist-userland/lib dist-userland/HAL dist-userland/Applications
+          cp -R phone/metal2/out/HotMetal2.bundle dist-userland/Extensions/
+          cp phone/media/out/libhot_media.dylib phone/media/out/libhot_sysfix.dylib phone/store/out/libhot_appfix.dylib dist-userland/lib/
+          cp -R phone/audio/out/HotAudio.driver dist-userland/HAL/
+          cp -R phone/store/out/HotStore.app phone/auth/out/HotAuth.app dist-userland/Applications/
+          cp phone/store/out/hotstored phone/auth/out/hotauthd dist-userland/bin/
+          cp phone/metal2/out/m2vtest dist-userland/bin/
+          cp phone/wifi/out/wland dist-userland/bin/
+          cp phone/cellular/out/* dist-userland/bin/
+          cp phone/adsp/out/* dist-userland/bin/
+          cp phone/gpu/out/gpu phone/gpu/out/pmem dist-userland/bin/
+          cp phone/tools/out/* dist-userland/bin/
+          cp work/userland/stage/* dist-userland/bin/ 2>/dev/null || true
+          tar czf ios-userland.tar.gz -C dist-userland .
+          ls -lh ios-userland.tar.gz dist-userland/bin dist-userland/Extensions dist-userland/lib dist-userland/HAL dist-userland/Applications
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-userland
+          path: ios-userland.tar.gz

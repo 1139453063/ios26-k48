@@ -1,0 +1,69 @@
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index 06d8c7e..4196b87 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1039,16 +1039,31 @@ bsd_init(void)
+ 
+ 		bsd_init_kprintf("calling devfs_kernel_mount\n");
+ 		devfs_kernel_mount(mounthere);
++		printf("BSD_TRACE: devfs_kernel_mount done\n");
+ #if defined(ARM64_BOARD_CONFIG_SWEET)
+ 		{
+ 			extern void rmx1931_audio_init(void);
+ 			extern void sweet_diag_init(void);
+ 			extern void sweet_files_start(void);
++			uint32_t diag = 0;
++
++			PE_parse_boot_argn("sweetdiag", &diag, sizeof(diag));
++			printf("BSD_TRACE: audio init\n");
+ 			rmx1931_audio_init();
+-			sweet_diag_init();
++			printf("BSD_TRACE: audio init ok\n");
++			if (diag) {
++				printf("BSD_TRACE: diag init\n");
++				sweet_diag_init();
++				printf("BSD_TRACE: diag init ok\n");
++			} else {
++				printf("BSD_TRACE: diag init skipped (sweetdiag=0)\n");
++			}
++			printf("BSD_TRACE: files start\n");
+ 			sweet_files_start();
++			printf("BSD_TRACE: files start ok\n");
+ 		}
+ #endif
++		printf("BSD_TRACE: devfs block done\n");
+ 	}
+ #endif /* DEVFS */
+ 
+@@ -1131,6 +1146,7 @@ bsdinit_task(void)
+ {
+ 	proc_t p = current_proc();
+ 
++	printf("BSD_TRACE: bsdinit_task enter\n");
+ 	process_name("init", p);
+ 
+ 	/* Set up exception-to-signal reflection */
+@@ -1141,6 +1157,7 @@ bsdinit_task(void)
+ #endif
+ 
+ 	vm_init_before_launchd();
++	printf("BSD_TRACE: vm_init_before_launchd done\n");
+ 
+ #if CONFIG_XNUPOST
+ 	int result = bsd_list_tests();
+@@ -1174,11 +1191,15 @@ bsdinit_task(void)
+ 	}
+ 	{
+ 		extern void sweet_exec_inject_init(void);
++		printf("BSD_TRACE: exec inject init\n");
+ 		sweet_exec_inject_init();
++		printf("BSD_TRACE: exec inject init ok\n");
+ 	}
+ #endif
+ 
++	printf("BSD_TRACE: load_init_program\n");
+ 	load_init_program(p);
++	printf("BSD_TRACE: load_init_program returned (!)\n");
+ 	lock_trace = 1;
+ }
+ 
