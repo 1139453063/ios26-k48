@@ -104,30 +104,104 @@ sub("bsd/dev/sweet_gpu.c",
     "\t}\n"
     "\ta6_wr(CTL0_FLUSH, 0x3);\n")
 
+# ---------------- SweetFramebuffer.cpp ----------------
+# NEX3: the physical panel and ADT canvas are 1080x2256, while the boot
+# framebuffer descriptor is 1080x2340.  Present a 1080x2256 logical canvas at
+# offset (0,0) so the top 2256 rows fill the panel 1:1 (same behaviour as the
+# hand-patched k47b kernel, but built from source).
+sub("iokit/Kernel/arm/SweetFramebuffer.cpp",
+    "\tint native = 0;\n"
+    "\tPE_parse_boot_argn(\"sweetfb_native\", &native, sizeof(native));\n"
+    "\tfLogicalW = fWidth;\n"
+    "\tfLogicalH = fHeight;\n"
+    "\tif (!native && fWidth <= SWEET_FB_LOGICAL_W && fHeight <= SWEET_FB_LOGICAL_H) {\n"
+    "\t\tfLogicalW = SWEET_FB_LOGICAL_W;\n"
+    "\t\tfLogicalH = SWEET_FB_LOGICAL_H;\n"
+    "\t}\n"
+    "\tfOffX = (int32_t)(fLogicalW - fWidth) / 2;\n"
+    "\tfOffY = (int32_t)(fLogicalH - fHeight) / 2;\n",
+    "\t/* NEX3: panel and UI canvas are 1080x2256, top-left 1:1 on the 2340-row fb. */\n"
+    "\tfLogicalW = 1080;\n"
+    "\tfLogicalH = 2256;\n"
+    "\tfOffX = 0;\n"
+    "\tfOffY = 0;\n")
+
 # ---------------- SweetHID.cpp ----------------
 sub("iokit/Kernel/arm/hid/SweetHID.cpp",
     "/* Touch reports panel pixels; flame's panel is 1080x2280 (SWEET.h). */\n"
     "#define SWEET_PANEL_W 1080\n"
     "#define SWEET_PANEL_H 2400\n",
-    "/* Touch reports panel pixels; NEX3 PD1923's panel is 1080x2256 (SOFEG04), but\n"
-    " * the ABL framebuffer passed to the kernel is 1080x2340.  With the 1125x2499\n"
-    " * logical canvas (native=0), SweetFramebuffer center-crops 2340 rows using\n"
-    " * fOffY=(2499-2340)/2=79.  SweetHID must use the same 2340 crop reference or\n"
-    " * every touch is reported (2340-2256)/2=42 px too low. */\n"
+    "/* Touch reports panel pixels; NEX3 PD1923's panel and logical canvas are\n"
+    " * both 1080x2256 (SOFEG04), matching the ADT canvas and the top-left 1:1\n"
+    " * presentation in SweetFramebuffer (the boot fb descriptor is 1080x2340). */\n"
     "#define SWEET_PANEL_W 1080\n"
     "#define SWEET_PANEL_H 2256\n"
     "#define SWEET_FB_W    1080\n"
-    "#define SWEET_FB_H    2340\n")
+    "#define SWEET_FB_H    2256\n")
 
 sub("iokit/Kernel/arm/hid/SweetHID.cpp",
     "\tfLogicalW = native ? 1080 : 1125;\n"
     "\tfLogicalH = native ? SWEET_PANEL_H : 2499;\n"
     "\tfOffX = (fLogicalW - SWEET_PANEL_W) / 2;\n"
     "\tfOffY = (fLogicalH - SWEET_PANEL_H) / 2;\n",
-    "\tfLogicalW = native ? SWEET_FB_W : 1125;\n"
-    "\tfLogicalH = native ? SWEET_FB_H : 2499;\n"
-    "\tfOffX = (fLogicalW - SWEET_FB_W) / 2;\n"
-    "\tfOffY = (fLogicalH - SWEET_FB_H) / 2;\n")
+    "\t/* NEX3: digitizer range and logical canvas are both 1080x2256. */\n"
+    "\t(void)native;\n"
+    "\tfLogicalW = SWEET_FB_W;\n"
+    "\tfLogicalH = SWEET_FB_H;\n"
+    "\tfOffX = 0;\n"
+    "\tfOffY = 0;\n")
+
+# ---------------- bsd/dev/sweet_nex3.c touch ----------------
+# Scale the controller's 12-bit coordinates from the range it reports at boot
+# (panel info 0x23, stored in nx_touch_maxx/maxy) onto the 1080x2256 canvas.
+# If the panel already reports 1080x2256 this is a no-op; if it reports the
+# 1080x2340 ABL canvas it removes the proportional Y offset / bottom clamp.
+sub("bsd/dev/sweet_nex3.c",
+    "\t\tint x = ((unsigned)b[1] << 4) | (b[3] >> 4);\n"
+    "\t\tint y = ((unsigned)b[2] << 4) | (b[3] & 0xfu);\n",
+    "\t\tint raw_x = ((unsigned)b[1] << 4) | (b[3] >> 4);\n"
+    "\t\tint raw_y = ((unsigned)b[2] << 4) | (b[3] & 0xfu);\n"
+    "\t\tint x = raw_x, y = raw_y;\n"
+    "\t\tif (raw_x > 0 && nx_touch_maxx > 0) {\n"
+    "\t\t\tx = raw_x * 1079 / nx_touch_maxx;\n"
+    "\t\t\tif (x > 1079) x = 1079;\n"
+    "\t\t}\n"
+    "\t\tif (raw_y > 0 && nx_touch_maxy > 0) {\n"
+    "\t\t\ty = raw_y * 2255 / nx_touch_maxy;\n"
+    "\t\t\tif (y > 2255) y = 2255;\n"
+    "\t\t}\n")
+
+sub("bsd/dev/sweet_nex3.c",
+    "\t} else {\n"
+    "\t\tprintf(\"NEX3 TOUCH: status %02x %02x %02x %02x %02x %02x %02x %02x\\n\",\n"
+    "\t\t    b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);\n"
+    "\t}\n",
+    "\t} else if (nx_touch_events_printed < 140) {\n"
+    "\t\tnx_touch_events_printed++;\n"
+    "\t\tprintf(\"NEX3 TOUCH: status %02x %02x %02x %02x %02x %02x %02x %02x\\n\",\n"
+    "\t\t    b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);\n"
+    "\t}\n")
+
+sub("bsd/dev/sweet_nex3.c",
+    "\tunsigned left = ev[7] & 0x3fu;\n"
+    "\tnx_touch_event(ev);\n"
+    "\tif (left > 0 && left <= 31) {\n",
+    "\tunsigned left = ev[7] & 0x3fu;\n"
+    "\tif (left > 31) {\n"
+    "\t\tleft = 31;\n"
+    "\t}\n"
+    "\tnx_touch_event(ev);\n"
+    "\tif (left > 0) {\n")
+
+sub("bsd/dev/sweet_nex3.c",
+    "\t/* enable touch reporting: touch_functions = TOUCH|PALM|WET (0x61), sense on */\n"
+    "\tuint8_t tf[2] = {0x61, 0x00};\n",
+    "\t/* enable touch reporting: touch_functions = TOUCH only (0x01), sense on */\n"
+    "\tuint8_t tf[2] = {0x01, 0x00};\n")
+
+sub("bsd/dev/sweet_nex3.c",
+    "\t\tnx_wait_ms(8);\n",
+    "\t\tnx_wait_ms(4);\n")
 
 # ---------------- sweet_spmi.c ----------------
 sub("bsd/dev/sweet_spmi.c",
