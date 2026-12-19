@@ -109,13 +109,15 @@ sub("iokit/Kernel/arm/hid/SweetHID.cpp",
     "/* Touch reports panel pixels; flame's panel is 1080x2280 (SWEET.h). */\n"
     "#define SWEET_PANEL_W 1080\n"
     "#define SWEET_PANEL_H 2400\n",
-    "/* Touch reports panel pixels; NEX3 PD1923's panel is 1080x2256 (SOFEG04). The boot\n"
-    " * framebuffer / logical canvas is the panel itself (1080x2256): the ABL fb is\n"
-    " * 1080x2340, so a 2340-tall logical canvas loses the bottom 84 rows on the panel. */\n"
+    "/* Touch reports panel pixels; NEX3 PD1923's panel is 1080x2256 (SOFEG04), but\n"
+    " * the ABL framebuffer passed to the kernel is 1080x2340.  With the 1125x2499\n"
+    " * logical canvas (native=0), SweetFramebuffer center-crops 2340 rows using\n"
+    " * fOffY=(2499-2340)/2=79.  SweetHID must use the same 2340 crop reference or\n"
+    " * every touch is reported (2340-2256)/2=42 px too low. */\n"
     "#define SWEET_PANEL_W 1080\n"
     "#define SWEET_PANEL_H 2256\n"
     "#define SWEET_FB_W    1080\n"
-    "#define SWEET_FB_H    2256\n")
+    "#define SWEET_FB_H    2340\n")
 
 sub("iokit/Kernel/arm/hid/SweetHID.cpp",
     "\tfLogicalW = native ? 1080 : 1125;\n"
