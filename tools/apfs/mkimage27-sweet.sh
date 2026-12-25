@@ -26,8 +26,8 @@ echo "== unzip images =="
 decrypt() {
   local f="$1"
   if [ "${f%.aea}" != "$f" ]; then
-    echo "decrypt $f"
-    ipsw fw aea "$WORK/raw/$f" -o "$WORK/raw"
+    echo "decrypt $f" >&2
+    ipsw fw aea "$WORK/raw/$f" -o "$WORK/raw" >&2
     rm -f "$WORK/raw/$f"
     f=${f%.aea}
   fi
