@@ -52,6 +52,7 @@ def files_fn(s):
              "bsd/miscfs/apfs/apfs_store.c\t\toptional apfs\n"
              "bsd/miscfs/apfs/apfs_vfsops.c\t\toptional apfs\n"
              "bsd/miscfs/apfs/apfs_vnops.c\t\toptional apfs\n"
+             "bsd/miscfs/apfs/sweet_apfs_glue.c\t\toptional apfs\n"
              "bsd/miscfs/ramfs/ramfs.c\t\toptional ramfs\n")
     anchor = "bsd/miscfs/mockfs/mockfs_vfsops.c\t\toptional mockfs\n"
     if anchor in s:
