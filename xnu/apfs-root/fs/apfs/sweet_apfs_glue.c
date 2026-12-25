@@ -2,22 +2,14 @@
 #include <sys/types.h>
 #include <sys/errno.h>
 #include <stdbool.h>
-#include <mach/mach_types.h>
-#include <kern/thread.h>
-#include <kern/clock.h>
-#include <kern/recount.h>
-#include <machine/machine_routines.h>
 
+/* Lock-wait diagnostics only (apfs_vnops lock_take); no struct thread definitions
+ * are visible to this BSD file in the sweet kernel build, so report zero. */
 void
 thread_runnable_and_run_self(uint64_t *runnable, uint64_t *run)
 {
-	thread_t thread = current_thread();
-	boolean_t istate = ml_set_interrupts_enabled(FALSE);
-	uint64_t now = mach_absolute_time();
-
-	*runnable = thread->runnable_timer.all_bits + (now - thread->runnable_timer.tstamp);
-	*run = recount_current_thread_time_mach();
-	ml_set_interrupts_enabled(istate);
+	if (runnable != NULL) *runnable = 0;
+	if (run != NULL) *run = 0;
 }
 
 /* ramfs flash persistence (ios-hyper board storage) is unused on sweet: /private/var is RAM-only. */
