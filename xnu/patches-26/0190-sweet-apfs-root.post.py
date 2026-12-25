@@ -43,11 +43,9 @@ def patch(path, fn):
 
 
 def files_fn(s):
-    marker = "/* 0190 apfs/ramfs */"
-    if marker in s:
+    if "bsd/miscfs/apfs/apfs_deflate.c" in s:
         return s
-    lines = (marker + "\n"
-             "bsd/miscfs/apfs/apfs_deflate.c\t\toptional apfs\n"
+    lines = ("bsd/miscfs/apfs/apfs_deflate.c\t\toptional apfs\n"
              "bsd/miscfs/apfs/apfs_zbitmap.c\t\toptional apfs\n"
              "bsd/miscfs/apfs/apfs_lib.c\t\toptional apfs\n"
              "bsd/miscfs/apfs/apfs_write.c\t\toptional apfs\n"
