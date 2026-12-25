@@ -1,0 +1,83 @@
+name: apfsroot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Disk before
+        run: df -h / /mnt || true
+
+      - name: Host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential libssl-dev zlib1g-dev unzip curl xz-utils pigz python3 ca-certificates
+          sudo mkdir -p /mnt/work
+          sudo chown -R "$USER":"$USER" /mnt/work
+
+      - name: Install ipsw (AEA decryption)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v3.1.761 -R blacktop/ipsw \
+            -p "ipsw_3.1.761_linux_x86_64.tar.gz" -O /tmp/ipsw.tar.gz
+          mkdir -p /tmp/ipswbin && tar xzf /tmp/ipsw.tar.gz -C /tmp/ipswbin
+          sudo install -m 0755 /tmp/ipswbin/ipsw /usr/local/bin/ipsw
+          ipsw version
+
+      - name: Build apfs-tool
+        run: |
+          cc -std=c11 -O2 -I tools/apfs/host-shim -c -o /mnt/work/apfs_deflate.o xnu/apfs-root/fs/apfs/apfs_deflate.c
+          cc -std=c11 -D_DEFAULT_SOURCE -O2 -I xnu/apfs-root/fs/apfs -I tools/apfs \
+            -o /mnt/work/apfs-tool tools/apfs/apfs-tool.c \
+            xnu/apfs-root/fs/apfs/apfs_lib.c xnu/apfs-root/fs/apfs/apfs_write.c \
+            xnu/apfs-root/fs/apfs/apfs_store.c xnu/apfs-root/fs/apfs/apfs_zbitmap.c \
+            /mnt/work/apfs_deflate.o -lz -lcrypto -pthread
+          /mnt/work/apfs-tool 2>&1 | head -3 || true
+
+      - name: Download iPhone19,7 27.3.1 24C101 IPSW
+        run: |
+          cd /mnt/work
+          curl -L --retry 5 --retry-delay 5 -o ipsw.zip \
+            "https://updates.cdn-apple.com/2026FallFCS/0c005b40-e91c-4d78-a2d3-0f4a00b8c40e/iPhone19,2,iPhone19,3,iPhone19,7_27.3.1_24C101_Restore.ipsw"
+          ls -l ipsw.zip
+          unzip -tq ipsw.zip BuildManifest.plist
+
+      - name: Build full merged APFS System image
+        env:
+          APFS_TOOL: /mnt/work/apfs-tool
+        run: |
+          bash tools/apfs/mkimage27-sweet.sh /mnt/work/ipsw.zip /mnt/work/ios27apfs /mnt/work/system27-18pm.apfs
+          rm -f /mnt/work/ipsw.zip
+          df -h / /mnt
+
+      - name: Compress and split
+        run: |
+          cd /mnt/work
+          cp ios27apfs/DeviceTree.bin DeviceTree-19,7-24C101.bin 2>/dev/null || true
+          pigz -1 -p "$(nproc)" system27-18pm.apfs
+          split -b 1900M system27-18pm.apfs.gz system27-18pm.apfs.gz.part-
+          sha256sum system27-18pm.apfs.gz.part-* system27-18pm.apfs.sha256 DeviceTree-19,7-24C101.bin > SHA256SUMS.txt
+          ls -lh system27-18pm.apfs.gz.part-* SHA256SUMS.txt
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd /mnt/work
+          TAG="apfs-24C101-18pm-${{ github.run_id }}"
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
+            -t "iPhone 19,7 iOS 27.3.1 (24C101) APFS System image" \
+            -n "Full merged iOS 27.3.1 24C101 iPhone 19,7 root+cryptex tree in a read-only APFS container (mkapfs), arm64e de-PACed, stage0 launchd + /System/var-skel for ramfs /private/var. Raw gz split into 1900M parts."
+          gh release upload "$TAG" system27-18pm.apfs.gz.part-* system27-18pm.apfs.sha256 SHA256SUMS.txt DeviceTree-19,7-24C101.bin -R "$GITHUB_REPOSITORY"
+          echo "### APFS root release: $TAG" >> "$GITHUB_STEP_SUMMARY"
+          cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
