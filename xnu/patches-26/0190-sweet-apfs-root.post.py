@@ -88,6 +88,19 @@ def master_fn(s):
     return s[:j + 1] + "options\t\tAPFS\t\t# Apple File System, read only\t# <apfs>\noptions\t\tRAMFS\t\t# Read-write filesystem in memory\t# <ramfs>\n" + s[j + 1:]
 
 
+def master_sweet_fn(s):
+    if " apfs ramfs " in s:
+        return s
+    lines = s.splitlines(True)
+    for i, l in enumerate(lines):
+        if "FILESYS_BASE" in l and "sweet_hfs" in l and "=" in l:
+            if " apfs " not in l:
+                l = l.replace("sweet_hfs", "sweet_hfs apfs ramfs", 1)
+                lines[i] = l
+            return "".join(lines)
+    return s
+
+
 def vfs_conf_fn(s):
     if "FT_APFS" in s:
         return s
@@ -154,5 +167,6 @@ def vfs_conf_fn(s):
 patch("bsd/conf/files", files_fn)
 patch("bsd/conf/Makefile.arm64", makefile_fn)
 patch("config/MASTER", master_fn)
+patch("config/MASTER.arm64.sweet", master_sweet_fn)
 patch("bsd/vfs/vfs_conf.c", vfs_conf_fn)
 print("0190: done")
