@@ -3,6 +3,9 @@ name: xnu
 on:
   workflow_dispatch:
     inputs:
+      runner:
+        description: GitHub runner label
+        default: "macos-15-intel"
       macos_version:
         description: macOS release whose xnu to build (26.5 = xnu-12377.121.6, iOS 26 era)
         default: "26.5"
@@ -35,7 +38,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
