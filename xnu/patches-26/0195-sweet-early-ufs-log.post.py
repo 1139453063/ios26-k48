@@ -173,10 +173,12 @@ sweet_ufs_log_boot_init(void)
     s = s.replace(old, new, 1)
 
     old = """	/* Only now, with the partition bounds known, can writes be allowed. */
+	sweet_capture_prev_log();
 	su.writable = (rw != 0);
 	su.ready = true;
 """
     new = """	/* Only now, with the partition bounds known, can writes be allowed. */
+	sweet_capture_prev_log();
 	su.writable = (rw != 0);
 	su.ready = true;
 	su.log_boot = false;	/* 0195: normal bdev/devfs registration is done */
