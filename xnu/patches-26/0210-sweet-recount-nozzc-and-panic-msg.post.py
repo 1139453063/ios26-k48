@@ -116,7 +116,7 @@ s = p.read_text()
 if "0210 sweet_panic_message" in s:
     print("0210: debug.c already applied")
 else:
-    anchor = "debugger_collect_diagnostics(unsigned int exception, unsigned int code, unsigned int subcode, void *state)\n{"
+    anchor = "static void\ndebugger_collect_diagnostics(unsigned int exception, unsigned int code, unsigned int subcode, void *state)\n{"
     if s.count(anchor) != 1:
         raise SystemExit("0210: debugger_collect_diagnostics anchor count=%d" % s.count(anchor))
     helper = """/* 0210 sweet_panic_message: keep the first formatted panic line so the
